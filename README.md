@@ -23,6 +23,12 @@ Code that is written against the original builds against this package when its m
 .product(name: "LRUCache", package: "nicklockwood-LRUCache")
 ```
 
+On Apple platforms the manifest also declares at least version 27 for each platform it builds for, because this package does:
+
+```swift
+platforms: [.macOS("27.0"), .iOS("27.0")]
+```
+
 SwiftPM names a package by the last part of its URL, so the `package:` name changes in every product the manifest takes from it. A target that takes the original by the name `"LRUCache"` alone also changes to `.product(…)` as above: SwiftPM accepts the short name only where the package has the product's name.
 
 Where another dependency still takes the original, the root package also sets a mirror, with the original's URL exactly as that dependency writes it, `.git` included:
