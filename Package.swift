@@ -1,20 +1,63 @@
-// swift-tools-version:5.10
+// swift-tools-version: 6.4
+
 import PackageDescription
 
 let package = Package(
-    name: "LRUCache",
+    name: "nicklockwood-LRUCache",
     platforms: [
-        .iOS(.v13),
-        .macOS(.v10_15),
-        .tvOS(.v13),
-        .visionOS(.v1),
-        .watchOS(.v6),
+        .macOS(.v27),
+        .iOS(.v27),
+        .tvOS(.v27),
+        .watchOS(.v27),
+        .visionOS(.v27),
     ],
     products: [
-        .library(name: "LRUCache", targets: ["LRUCache"]),
+        .library(name: "LRUCache", targets: ["LRUCache"])
+    ],
+    dependencies: [
+        .package(url: "https://github.com/rule-codes/cache", branch: "main"),
+        .package(url: "https://github.com/rule-codes/cardinal", branch: "main"),
+        .package(url: "https://github.com/rule-codes/lock", branch: "main"),
     ],
     targets: [
-        .target(name: "LRUCache", path: "Sources"),
-        .testTarget(name: "LRUCacheTests", dependencies: ["LRUCache"], path: "Tests"),
-    ]
+        .target(
+            name: "LRUCache",
+            dependencies: [
+                .product(name: "Cache", package: "cache"),
+                .product(name: "Cardinal", package: "cardinal"),
+                .product(name: "Lock", package: "lock"),
+            ],
+            path: "Sources"
+        ),
+        .testTarget(
+            name: "LRUCacheTests",
+            dependencies: [
+                .target(name: "LRUCache")
+            ],
+            path: "Tests",
+            exclude: ["Adapter"]
+        ),
+        .testTarget(
+            name: "LRUCache Adapter Tests",
+            dependencies: [
+                .target(name: "LRUCache")
+            ],
+            path: "Tests/Adapter"
+        ),
+    ],
+    swiftLanguageModes: [.v6]
 )
+
+for target in package.targets where ![.system, .binary, .plugin, .macro, .test].contains(target.type) {
+    target.swiftSettings =
+        (target.swiftSettings ?? []) + [
+            .strictMemorySafety(),
+            .enableUpcomingFeature("ExistentialAny"),
+            .enableUpcomingFeature("InternalImportsByDefault"),
+            .enableUpcomingFeature("MemberImportVisibility"),
+            .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+            .enableUpcomingFeature("InferIsolatedConformances"),
+            .enableExperimentalFeature("Lifetimes"),
+            .treatAllWarnings(as: .error),
+        ]
+}

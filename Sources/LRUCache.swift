@@ -29,327 +29,133 @@
 //  IN THE SOFTWARE.
 //
 
-import Foundation
+internal import Cache
+internal import Dispatch
+internal import Foundation
+internal import Lock
 
-/// A thread-safe least-recently-used cache.
-///
-/// `LRUCache` stores values by key and evicts the least recently used values
-/// first when either `totalCostLimit` or `countLimit` is exceeded. Reading a
-/// value with `value(forKey:)` updates its recency, while `hasValue(forKey:)`
-/// does not.
-///
-/// The cache is safe to access from multiple threads. `LRUCache` conforms to
-/// `Sendable` when `Value` is also `Sendable`.
-///
-/// - Parameters:
-///   - Key: The type used to identify cached values.
-///   - Value: The type of values stored in the cache.
 public final class LRUCache<Key: Hashable & Sendable, Value> {
-    private var _values: [Key: Container] = [:]
-    private var _countLimit: Int
-    private var _totalCost: Int = 0
-    private var _totalCostLimit: Int
-    private unowned(unsafe) var head: Container?
-    private unowned(unsafe) var tail: Container?
-    private let clearsOnMemoryPressure: Bool
-    private let lock: NSLock = .init()
+    // SAFETY: the public API is synchronous and callable from any thread, so no actor; no call re-enters, so not recursive.
+    private let state: Lock<State>
 
     #if os(iOS) || os(macOS) || os(tvOS) || os(watchOS) || os(visionOS)
-    private let memoryPressureSource: DispatchSourceMemoryPressure?
+        private let memoryPressureSource: (any DispatchSourceMemoryPressure)?
     #endif
 
-    /// Creates a cache with the specified memory limits.
-    ///
-    /// Values are evicted least-recently-used first when either limit is
-    /// exceeded. A cost of zero can be used for values whose cost is unknown,
-    /// in which case they will only be evicted when `countLimit` is exceeded.
-    ///
-    /// - Parameters:
-    ///   - totalCostLimit: The maximum total cost of values stored in memory.
-    ///     The default is `Int.max`, which is effectively unlimited.
-    ///   - countLimit: The maximum number of values stored in memory. The
-    ///     default is `Int.max`, which is effectively unlimited.
-    ///   - clearsOnMemoryPressure: Whether the cache should be cleared
-    ///     when the system reports memory pressure on supported Apple
-    ///     platforms. The default is `true`.
     public init(
         totalCostLimit: Int = .max,
         countLimit: Int = .max,
         clearsOnMemoryPressure: Bool = true
     ) {
-        self._totalCostLimit = totalCostLimit
-        self._countLimit = countLimit
-        self.clearsOnMemoryPressure = clearsOnMemoryPressure
+        self.state = Lock(State(totalCostLimit: totalCostLimit, countLimit: countLimit))
 
         #if os(iOS) || os(macOS) || os(tvOS) || os(watchOS) || os(visionOS)
-        if clearsOnMemoryPressure {
-            self.memoryPressureSource = DispatchSource
-                .makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global())
-            memoryPressureSource?.setEventHandler { [weak self] in
-                self?.removeAll()
+            if clearsOnMemoryPressure {
+                self.memoryPressureSource =
+                    DispatchSource
+                    .makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global())
+                memoryPressureSource?.setEventHandler { [weak self] in
+                    self?.removeAll()
+                }
+                memoryPressureSource?.resume()
+            } else {
+                self.memoryPressureSource = nil
             }
-            memoryPressureSource?.resume()
-        } else {
-            self.memoryPressureSource = nil
-        }
         #endif
     }
 
     deinit {
         #if os(iOS) || os(macOS) || os(tvOS) || os(watchOS) || os(visionOS)
-        self.memoryPressureSource?.cancel()
+            self.memoryPressureSource?.cancel()
         #endif
     }
 }
 
-/// Conformance that allows caches containing `Sendable` values to be shared
-/// across Swift concurrency domains.
-extension LRUCache: @unchecked Sendable where Value: Sendable {}
+extension LRUCache: Sendable where Value: Sendable {}
 
-public extension LRUCache {
-    /// The current total cost of values stored in memory.
-    ///
-    /// This is the sum of the `cost` values passed to `setValue(_:forKey:cost:)`
-    /// for values that have not been evicted from memory.
-    var totalCost: Int {
-        atomic { _totalCost }
+extension LRUCache {
+    public var totalCost: Int {
+        atomic { Int($0.recent.cost) }
     }
 
-    /// The maximum total cost permitted in memory.
-    ///
-    /// Lowering this value immediately evicts least-recently-used values until
-    /// the cache is within the new limit. The default value is `Int.max`.
-    var totalCostLimit: Int {
-        get { atomic { _totalCostLimit } }
+    public var totalCostLimit: Int {
+        get { atomic { $0.totalCostLimit } }
         set {
             atomic {
-                _totalCostLimit = newValue
-                clean()
+                $0.totalCostLimit = newValue
+                $0.clean()
             }
         }
     }
 
-    /// The number of values currently stored in memory.
-    var count: Int {
-        atomic { _values.count }
+    public var count: Int {
+        atomic { $0.recent.count }
     }
 
-    /// The maximum number of values permitted in memory.
-    ///
-    /// Lowering this value immediately evicts least-recently-used values until
-    /// the cache is within the new limit. The default value is `Int.max`.
-    var countLimit: Int {
-        get { atomic { _countLimit } }
+    public var countLimit: Int {
+        get { atomic { $0.countLimit } }
         set {
             atomic {
-                _countLimit = newValue
-                clean()
+                $0.countLimit = newValue
+                $0.clean()
             }
         }
     }
 
-    /// A Boolean value indicating whether the memory cache is empty.
-    var isEmpty: Bool {
-        atomic { _values.isEmpty }
+    public var isEmpty: Bool {
+        atomic { $0.recent.isEmpty }
     }
 
-    /// All keys currently stored in memory, in no particular order.
-    var keys: some Collection<Key> {
-        atomic { _values.keys }
+    public var keys: some Swift.Collection<Key> {
+        atomic { $0.recent.keys }
     }
 
-    /// All values currently stored in memory, in no particular order.
-    var values: some Collection<Value> {
-        atomic { _values.values.map(\.value) }
+    public var values: some Swift.Collection<Value> {
+        atomic { $0.recent.map(\.value) }
     }
 
-    /// All keys currently stored in memory, ordered from least recently used to
-    /// most recently used.
-    ///
-    /// This property walks the cache's internal linked list and is much slower
-    /// to compute than `keys`.
-    var orderedKeys: [Key] {
-        atomic {
-            var keys = [Key]()
-            keys.reserveCapacity(_values.count)
-            var next = head
-            while let container = next {
-                keys.append(container.key)
-                next = container.next
-            }
-            return keys
-        }
+    public var orderedKeys: [Key] {
+        atomic { $0.recent.map(\.key) }
     }
 
-    /// All values currently stored in memory, ordered from least recently used
-    /// to most recently used.
-    ///
-    /// This property walks the cache's internal linked list and is much slower
-    /// to compute than `values`.
-    var orderedValues: [Value] {
-        atomic {
-            var values = [Value]()
-            values.reserveCapacity(_values.count)
-            var next = head
-            while let container = next {
-                values.append(container.value)
-                next = container.next
-            }
-            return values
-        }
+    public var orderedValues: [Value] {
+        atomic { $0.recent.map(\.value) }
     }
 
-    /// Inserts or removes a value for the specified key.
-    ///
-    /// Passing a non-`nil` value stores it in memory, marks it as most recently
-    /// used. Passing `nil` removes the value from memory.
-    ///
-    /// - Parameters:
-    ///   - value: The value to cache, or `nil` to remove any existing value for
-    ///     `key`.
-    ///   - key: The key used to store and retrieve the value.
-    ///   - cost: The cost to associate with the value in memory. The default is
-    ///     zero.
-    func setValue(_ value: Value?, forKey key: Key, cost: Int = 0) {
+    public func setValue(_ value: Value?, forKey key: Key, cost: Int = 0) {
         guard let value else {
             removeValue(forKey: key)
             return
         }
         atomic {
-            if let container = _values[key] {
-                container.value = value
-                _totalCost += cost - container.cost
-                container.cost = cost
-                remove(container)
-                append(container)
-            } else {
-                let container = Container(
-                    value: value,
-                    cost: cost,
-                    key: key
-                )
-                _totalCost += cost
-                _values[key] = container
-                append(container)
-            }
-            clean()
+            $0.recent.insert(value, forKey: key, cost: .init(cost))
+            $0.clean()
         }
     }
 
-    /// Returns whether a value exists for the specified key.
-    /// Calling this method does not update the value's recency.
-    ///
-    /// - Parameter key: The key to look up.
-    /// - Returns: `true` if a value exists for `key`, otherwise, `false`.
-    func hasValue(forKey key: Key) -> Bool {
-        atomic { _values[key] != nil }
+    public func hasValue(forKey key: Key) -> Bool {
+        atomic { $0.recent.contains(key) }
     }
 
-    /// Returns the value for the specified key and marks it as most recently
-    /// used.
-    ///
-    /// - Parameter key: The key to look up.
-    /// - Returns: The cached value for `key`, or `nil` if no value exists.
-    func value(forKey key: Key) -> Value? {
-        atomic {
-            if let container = _values[key] {
-                remove(container)
-                append(container)
-                return container.value
-            }
-            return nil
-        }
+    public func value(forKey key: Key) -> Value? {
+        atomic { $0.recent.value(forKey: key) }
     }
 
-    /// Removes and returns the value for the specified key.
-    ///
-    /// - Parameter key: The key whose value should be removed.
-    /// - Returns: The value removed from memory, or `nil` if no memory value
-    ///   existed for `key`.
-    @discardableResult func removeValue(forKey key: Key) -> Value? {
-        atomic {
-            guard let container = _values.removeValue(forKey: key) else {
-                return nil
-            }
-            remove(container)
-            _totalCost -= container.cost
-            return container.value
-        }
+    @discardableResult public func removeValue(forKey key: Key) -> Value? {
+        atomic { $0.remove(key) }
     }
 
-    /// Removes all values from the cache.
-    func removeAll() {
-        atomic {
-            _values.removeAll()
-            head = nil
-            tail = nil
-            _totalCost = 0
-        }
+    public func removeAll() {
+        atomic { $0.recent.removeAll() }
     }
 }
 
-private extension LRUCache {
-    final class Container {
-        var value: Value
-        var cost: Int
-        let key: Key
-        unowned(unsafe) var prev: Container?
-        unowned(unsafe) var next: Container?
-
-        init(value: Value, cost: Int, key: Key) {
-            self.value = value
-            self.cost = cost
-            self.key = key
-        }
-    }
-
-    /// Atomic access
-    #if compiler(>=6.0)
-    func atomic<T: Sendable>(_ action: () -> sending T) -> sending T {
-        lock.lock()
-        defer { lock.unlock() }
-        return action()
-    }
-    #endif
-
-    func atomic<T>(_ action: () -> T) -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return action()
-    }
-
-    /// Remove container from list (must be called inside lock)
-    func remove(_ container: Container) {
-        if head === container {
-            head = container.next
-        }
-        if tail === container {
-            tail = container.prev
-        }
-        container.next?.prev = container.prev
-        container.prev?.next = container.next
-        container.next = nil
-    }
-
-    /// Append container to list (must be called inside lock)
-    func append(_ container: Container) {
-        assert(container.next == nil)
-        if head == nil {
-            head = container
-        }
-        container.prev = tail
-        tail?.next = container
-        tail = container
-    }
-
-    /// Remove expired values (must be called inside lock)
-    func clean() {
-        while _totalCost > _totalCostLimit || _values.count > _countLimit,
-              let container = head
-        {
-            remove(container)
-            _values.removeValue(forKey: container.key)
-            _totalCost -= container.cost
+extension LRUCache {
+    private func atomic<T>(_ action: (inout State) -> T) -> T {
+        state.withLock { state in
+            // SAFETY: a value that is not Sendable leaves the lock only in a cache that is not Sendable either.
+            nonisolated(unsafe) let result = action(&state)
+            return unsafe result
         }
     }
 }
