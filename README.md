@@ -23,7 +23,15 @@ Code that is written against the original builds against this package when its m
 .product(name: "LRUCache", package: "nicklockwood-LRUCache")
 ```
 
-SwiftPM names a package by the last part of its URL, so the `package:` name changes in every product the manifest takes from it. A target that names its dependency as `"LRUCache"` alone names the product as above.
+SwiftPM names a package by the last part of its URL, so the `package:` name changes in every product the manifest takes from it. A target that takes the original by the name `"LRUCache"` alone also changes to `.product(…)` as above: SwiftPM accepts the short name only where the package has the product's name.
+
+Where another dependency still takes the original, the root package also sets a mirror, with the original's URL exactly as that dependency writes it, `.git` included:
+
+```sh
+swift package config set-mirror --original https://github.com/nicklockwood/LRUCache.git --mirror https://github.com/rule-forks/nicklockwood-LRUCache
+```
+
+This works for a dependency that writes `.product(name: "LRUCache", package: "LRUCache")`. It does not work for one that writes `"LRUCache"` alone, because SwiftPM then finds no package of that name; that dependency must change its manifest first. Without a mirror SwiftPM refuses two packages with the same module.
 
 Name the branch `main`: there are no version tags until rule.codes' packages have theirs. It builds with Swift 6.4 for Linux and for macOS, iOS, tvOS, watchOS and visionOS 27.
 
