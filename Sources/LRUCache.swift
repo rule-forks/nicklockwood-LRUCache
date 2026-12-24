@@ -29,14 +29,15 @@
 //  IN THE SOFTWARE.
 //
 
-internal import Cache
+public import Cache
 internal import Dispatch
 internal import Foundation
-internal import Lock
+public import Lock
 
 public final class LRUCache<Key: Hashable & Sendable, Value> {
     // SAFETY: the public API is synchronous and callable from any thread, so no actor; no call re-enters, so not recursive.
-    private let state: Lock<State>
+    @usableFromInline
+    let state: Lock<State>
 
     #if os(iOS) || os(macOS) || os(tvOS) || os(watchOS) || os(visionOS)
         private let memoryPressureSource: (any DispatchSourceMemoryPressure)?
@@ -74,10 +75,12 @@ public final class LRUCache<Key: Hashable & Sendable, Value> {
 extension LRUCache: Sendable where Value: Sendable {}
 
 extension LRUCache {
+    @inlinable
     public var totalCost: Int {
         atomic { Int($0.recent.cost) }
     }
 
+    @inlinable
     public var totalCostLimit: Int {
         get { atomic { $0.totalCostLimit } }
         set {
@@ -88,10 +91,12 @@ extension LRUCache {
         }
     }
 
+    @inlinable
     public var count: Int {
         atomic { $0.recent.count }
     }
 
+    @inlinable
     public var countLimit: Int {
         get { atomic { $0.countLimit } }
         set {
@@ -102,26 +107,32 @@ extension LRUCache {
         }
     }
 
+    @inlinable
     public var isEmpty: Bool {
         atomic { $0.recent.isEmpty }
     }
 
+    @inlinable
     public var keys: some Swift.Collection<Key> {
         atomic { $0.recent.keys }
     }
 
+    @inlinable
     public var values: some Swift.Collection<Value> {
         atomic { $0.recent.map(\.value) }
     }
 
+    @inlinable
     public var orderedKeys: [Key] {
         atomic { $0.recent.map(\.key) }
     }
 
+    @inlinable
     public var orderedValues: [Value] {
         atomic { $0.recent.map(\.value) }
     }
 
+    @inlinable
     public func setValue(_ value: Value?, forKey key: Key, cost: Int = 0) {
         guard let value else {
             removeValue(forKey: key)
@@ -133,25 +144,31 @@ extension LRUCache {
         }
     }
 
+    @inlinable
     public func hasValue(forKey key: Key) -> Bool {
         atomic { $0.recent.contains(key) }
     }
 
+    @inlinable
     public func value(forKey key: Key) -> Value? {
         atomic { $0.recent.value(forKey: key) }
     }
 
-    @discardableResult public func removeValue(forKey key: Key) -> Value? {
+    @discardableResult
+    @inlinable
+    public func removeValue(forKey key: Key) -> Value? {
         atomic { $0.remove(key) }
     }
 
+    @inlinable
     public func removeAll() {
         atomic { $0.recent.removeAll() }
     }
 }
 
 extension LRUCache {
-    private func atomic<T>(_ action: (inout State) -> T) -> T {
+    @inlinable
+    func atomic<T>(_ action: (inout State) -> T) -> T {
         state.withLock { state in
             // SAFETY: a value that is not Sendable leaves the lock only in a cache that is not Sendable either.
             nonisolated(unsafe) let result = action(&state)
