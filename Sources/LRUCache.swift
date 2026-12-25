@@ -31,7 +31,6 @@
 
 public import Cache
 internal import Dispatch
-internal import Foundation
 public import Lock
 
 public final class LRUCache<Key: Hashable & Sendable, Value> {
