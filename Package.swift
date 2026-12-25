@@ -35,7 +35,7 @@ let package = Package(
                 .target(name: "LRUCache")
             ],
             path: "Tests",
-            exclude: ["Adapter"]
+            exclude: ["Adapter", "Same Input"]
         ),
         .testTarget(
             name: "LRUCache Adapter Tests",

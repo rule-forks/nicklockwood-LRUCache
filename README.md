@@ -45,6 +45,12 @@ Name the branch `main`: there are no version tags until rule.codes' packages hav
 
 No rule.codes package depends on this one.
 
+## What differs from LRUCache 1.3.0
+
+`rule codes fork input` gives both packages the same rows of calls, made from a seed by `Tests/Same Input`: set, read and remove with keys that repeat, costs of zero, negative and large ones, changes of both limits, and `removeAll`. It compares after each call what each key gives, the order of keys and values, the count, the total cost and which values went, and finds this difference and no other:
+
+- input `a total cost outside Int`: LRUCache adds costs in an `Int` and ends the process when the sum leaves it. This fork counts the sum wider: it puts out the least recently used values until the sum is within `totalCostLimit`, which is at most `Int.max`, and `totalCost` stays at `Int.max` or `Int.min` when the sum is beyond it.
+
 ## License
 
 This package's own code is under AGPL 3.0 only, in `LICENSE`. rule.codes sells a commercial licence for it at https://rule.codes. The names, the tests, `CHANGELOG.md`, `LRUCache.xcodeproj` and the code marked above as the original's are Nick Lockwood's, under the MIT licence in `LICENSE-MIT`. Each file that comes from the original keeps its header.

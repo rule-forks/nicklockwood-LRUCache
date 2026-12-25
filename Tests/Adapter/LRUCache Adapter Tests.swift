@@ -41,4 +41,12 @@ import Testing
         #expect(Array(keys) == [1])
         #expect(Array(values) == [10])
     }
+
+    @Test func `a total cost outside Int puts out the least recently used value`() {
+        let cache = LRUCache<String, Int>()
+        cache.setValue(1, forKey: "a", cost: .max)
+        cache.setValue(2, forKey: "b", cost: .max)
+        #expect(cache.orderedKeys == ["b"])
+        #expect(cache.totalCost == .max)
+    }
 }
